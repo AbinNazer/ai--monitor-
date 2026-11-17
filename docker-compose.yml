@@ -51,6 +51,7 @@ services:
 
   ai-monitor:
     build: .
+    container_name: ai-monitor
     network_mode: host
     pid: host
     env_file:
@@ -65,4 +66,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /etc/rancher/k3s/k3s.yaml:/root/.kube/config:ro
+      - /root/.acme.sh:/root/.acme.sh:ro
+      - /var/log:/var/log
+      - /opt/scripts:/opt/scripts:ro
+    depends_on:
+      - prometheus
     restart: unless-stopped
