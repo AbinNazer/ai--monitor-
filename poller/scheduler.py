@@ -12,7 +12,7 @@ from db.session import SessionLocal
 from db import crud
 from rules import thresholds
 from bot.formatter import alert_embed, batch_alert_embed
-from bot.client import post_embed
+from bot.client import post_embed, post_message
 
 prom = PrometheusClient()
 
@@ -73,15 +73,24 @@ async def _dispatch(ready: list[dict]):
 
 
 async def poll_once():
-    container_stats = await get_container_stats()
+    container_stats = [
+        item for item in await get_container_stats()
+        if not thresholds.is_ephemeral_container(item["name"])
+    ]
     node_cpu = await prom.node_cpu_percent()
     node_mem = await prom.node_mem_percent()
     node_disk = await prom.node_disk_percent()
     pods = await get_pods(namespace=config.K3S_NAMESPACE)
-    containers = await get_container_states()
+    containers = [
+        item for item in await get_container_states()
+        if not thresholds.is_ephemeral_container(item["name"])
+    ]
     now = datetime.now(timezone.utc)
     async with SessionLocal() as session:
-        container_states = await crud.get_container_states(session)
+        container_states = {
+            name: state for name, state in (await crud.get_container_states(session)).items()
+            if not thresholds.is_ephemeral_container(name)
+        }
         current_names = {item["name"] for item in containers}
         for item in containers:
             state = await crud.touch_container_state(
@@ -124,3 +133,14 @@ async def run_forever():
         except Exception as e:
             print(f"poll error: {type(e).__name__}: {e}", flush=True)
         await asyncio.sleep(config.POLL_INTERVAL_SECONDS)
+
+
+async def run_cron_forever():
+    """Run managed cron jobs independently from infrastructure monitoring."""
+    from cron.manager import run_due_jobs
+    while True:
+        try:
+            await run_due_jobs(post_message)
+        except Exception as e:
+            print(f"cron error: {type(e).__name__}: {e}", flush=True)
+        await asyncio.sleep(30)

@@ -13,15 +13,21 @@ from logs_fetch.docker_logs import get_container_error_logs, get_container_logs,
 from logs_fetch.k3s_logs import get_pod_logs
 from llm.client import ask
 from bot.formatter import info_embed
+from cron.manager import add_job, delete_job, list_jobs, set_enabled
 
 prom = PrometheusClient()
+
+
+def _metric(value):
+    return f"{value:.1f}%" if value is not None else "unavailable"
 
 
 async def _status_embed():
     cpu = await prom.node_cpu_percent()
     mem = await prom.node_mem_percent()
     disk = await prom.node_disk_percent()
-    return info_embed("Host status", f"CPU: {cpu:.1f}%\nMem: {mem:.1f}%\nDisk: {disk:.1f}%")
+    fmt = lambda value: f"{value:.1f}%" if value is not None else "unavailable"
+    return info_embed("Host status", f"CPU: {fmt(cpu)}\nMem: {fmt(mem)}\nDisk: {fmt(disk)}")
 
 
 async def _ask_question(question: str):
@@ -34,7 +40,7 @@ async def _ask_question(question: str):
     pods = await get_pods(namespace=config.K3S_NAMESPACE)
     context = (
         f"Alert thresholds: CPU/Memory >= {config.CPU_PERCENT_THRESHOLD}%, Disk >= {config.DISK_PERCENT_THRESHOLD}%.\n"
-        f"Host CPU: {cpu:.1f}%, Memory: {mem:.1f}%, Disk: {disk:.1f}%\n"
+        f"Host CPU: {_metric(cpu)}, Memory: {_metric(mem)}, Disk: {_metric(disk)}\n"
         f"Elevated containers (>5% CPU or memory): {elevated_containers or 'none'}\n"
         f"Elevated processes (>5% CPU or memory): {elevated_processes or 'none'}\nPods: {pods}"
     )
@@ -89,7 +95,7 @@ async def _diagnose_resource_question(question: str):
     report = f"**Current container usage**\n{container_report}"
     if not container_scope or all_scope:
         report = (
-            f"**Host usage**\nCPU: **{cpu:.1f}%** · Memory: **{mem:.1f}%** · Disk: **{disk:.1f}%**\n\n"
+            f"**Host usage**\nCPU: **{_metric(cpu)}** · Memory: **{_metric(mem)}** · Disk: **{_metric(disk)}**\n\n"
             f"**Elevated VPS processes (>5%)**\n{elevated_processes or 'None'}\n\n{report}"
         )
     try:
@@ -326,6 +332,53 @@ class MonitorCommands(commands.Cog):
     async def ask_cmd(self, ctx: commands.Context, *, question: str):
         answer = await _ask_question(question)
         await ctx.send(embed=info_embed("AI answer", answer))
+
+    @commands.hybrid_command(name="cron_add")
+    async def cron_add(self, ctx: commands.Context, name: str, schedule: str, *, command: str):
+        """Add a monitor-managed cron job. Example: /cron_add backup '0 2 * * *' /opt/backup.sh"""
+        try:
+            await add_job(name, schedule, command)
+            await ctx.send(embed=info_embed("Cron job added", f"`{name}`\nSchedule: `{schedule}`\nCommand: `{command}`"))
+        except Exception as error:
+            await ctx.send(embed=info_embed("Cron job not added", str(error)))
+
+    @commands.hybrid_command(name="cron_list")
+    async def cron_list(self, ctx: commands.Context):
+        jobs = await list_jobs()
+        if not jobs:
+            await ctx.send(embed=info_embed("Cron jobs", "No monitor-managed cron jobs."))
+            return
+        lines = [f"`{j.name}` — `{j.schedule}` — {'enabled' if j.enabled else 'disabled'} — "
+                 f"last exit: {j.last_exit_code if j.last_exit_code is not None else 'never'}\n"
+                 f"next: {j.next_run or 'unknown'}\ncommand: `{j.command}`" for j in jobs]
+        await ctx.send(embed=info_embed("Cron jobs", "\n\n".join(lines)))
+
+    @commands.hybrid_command(name="cron_enable")
+    async def cron_enable(self, ctx: commands.Context, name: str):
+        try:
+            await set_enabled(name, True)
+            await ctx.send(embed=info_embed("Cron job enabled", f"`{name}` will run on its schedule."))
+        except Exception as error:
+            await ctx.send(embed=info_embed("Cron job error", str(error)))
+
+    @commands.hybrid_command(name="cron_disable")
+    async def cron_disable(self, ctx: commands.Context, name: str):
+        try:
+            await set_enabled(name, False)
+            await ctx.send(embed=info_embed("Cron job disabled", f"`{name}` will no longer run."))
+        except Exception as error:
+            await ctx.send(embed=info_embed("Cron job error", str(error)))
+
+    @commands.hybrid_command(name="cron_delete")
+    async def cron_delete(self, ctx: commands.Context, name: str, confirm: str = ""):
+        if confirm.lower() != "confirm":
+            await ctx.send(embed=info_embed("Confirmation required", f"Use `/cron_delete {name} confirm` to delete this managed job."))
+            return
+        try:
+            await delete_job(name)
+            await ctx.send(embed=info_embed("Cron job deleted", f"Managed job `{name}` was deleted."))
+        except Exception as error:
+            await ctx.send(embed=info_embed("Cron job error", str(error)))
 
 
 async def setup(bot: commands.Bot):

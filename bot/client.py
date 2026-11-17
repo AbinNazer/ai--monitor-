@@ -21,6 +21,17 @@ async def post_embed(embed: discord.Embed) -> bool:
     return True
 
 
+async def post_message(content: str) -> bool:
+    channel = bot.get_channel(config.DISCORD_CHANNEL_ID)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(config.DISCORD_CHANNEL_ID)
+        except (discord.DiscordException, discord.HTTPException):
+            return False
+    await channel.send(content[:4000])
+    return True
+
+
 @bot.event
 async def on_ready():
     await bot.tree.sync()

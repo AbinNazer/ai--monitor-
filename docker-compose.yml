@@ -31,6 +31,7 @@ services:
     container_name: kube-state-metrics
     volumes:
       - /etc/rancher/k3s/k3s.yaml:/root/.kube/config:ro
+      - /opt/scripts:/opt/scripts:ro
     command:
       - --kubeconfig=/root/.kube/config
     user: "0"

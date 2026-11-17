@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import String, Integer, Float, DateTime, JSON, func
+from sqlalchemy import String, Integer, Float, DateTime, JSON, Boolean, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -42,3 +42,29 @@ class PodState(Base):
     last_phase: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_waiting_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
     last_restarts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class CronJob(Base):
+    __tablename__ = "cron_jobs"
+
+    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    schedule: Mapped[str] = mapped_column(String(128))
+    command: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    notify_success: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_started: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_finished: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_run: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CronRun(Base):
+    __tablename__ = "cron_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_name: Mapped[str] = mapped_column(String(128), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output: Mapped[str] = mapped_column(Text, default="")

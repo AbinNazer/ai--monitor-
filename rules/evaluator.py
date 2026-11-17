@@ -25,13 +25,13 @@ def evaluate_container_states(containers, persisted, now, grace_seconds):
     return breaches
 
 
-def evaluate_node(node_cpu: float, node_mem: float, node_disk: float) -> list[dict]:
+def evaluate_node(node_cpu: float | None, node_mem: float | None, node_disk: float | None) -> list[dict]:
     breaches = []
-    if node_cpu >= thresholds.CPU_PERCENT_THRESHOLD:
+    if node_cpu is not None and node_cpu >= thresholds.CPU_PERCENT_THRESHOLD:
         breaches.append({"target": "host", "alert_type": "node_cpu_high", "value": node_cpu})
-    if node_mem >= thresholds.MEM_PERCENT_THRESHOLD:
+    if node_mem is not None and node_mem >= thresholds.MEM_PERCENT_THRESHOLD:
         breaches.append({"target": "host", "alert_type": "node_mem_high", "value": node_mem})
-    if node_disk >= thresholds.DISK_PERCENT_THRESHOLD:
+    if node_disk is not None and node_disk >= thresholds.DISK_PERCENT_THRESHOLD:
         breaches.append({"target": "host", "alert_type": "node_disk_high", "value": node_disk})
     return breaches
 
