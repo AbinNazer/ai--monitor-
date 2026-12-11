@@ -11,6 +11,18 @@ def evaluate_containers(container_stats: list[dict]) -> list[dict]:
     return breaches
 
 
+def evaluate_processes(processes: list[dict], persisted, now, grace_seconds: int) -> list[dict]:
+    breaches = []
+    for process in processes:
+        key = f"{process['pid']}:{process['command']}"
+        state = persisted.get(key)
+        if state and state.high_since and (now - state.high_since).total_seconds() >= grace_seconds:
+            breaches.append({"target": f"PID {process['pid']} ({process['command'][:120]})",
+                             "alert_type": "process_cpu_high", "value": process["cpu"],
+                             "process_key": key})
+    return breaches
+
+
 def evaluate_container_states(containers, persisted, now, grace_seconds):
     breaches = []
     for c in containers:

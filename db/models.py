@@ -34,6 +34,12 @@ class ContainerState(Base):
     last_exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class ProcessState(Base):
+    __tablename__ = "process_states"
+    name: Mapped[str] = mapped_column(String(512), primary_key=True)
+    high_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class PodState(Base):
     __tablename__ = "pod_states"
     name: Mapped[str] = mapped_column(String(255), primary_key=True)

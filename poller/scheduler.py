@@ -4,7 +4,8 @@ import config
 from collectors.prometheus_client import PrometheusClient
 from collectors.k3s_client import get_pods
 from collectors.docker_stats import get_container_stats
-from rules.evaluator import evaluate_container_states, evaluate_containers, evaluate_node, evaluate_pod_states
+from collectors.processes import get_high_cpu_processes
+from rules.evaluator import evaluate_container_states, evaluate_containers, evaluate_node, evaluate_pod_states, evaluate_processes
 from logs_fetch.docker_logs import get_container_logs, get_container_states
 from logs_fetch.k3s_logs import get_pod_logs
 from llm.client import diagnose, diagnose_batch
@@ -22,6 +23,8 @@ async def _fetch_logs(target: str, alert_type: str) -> str:
         return await get_pod_logs(target)
     if alert_type.startswith("node_"):
         return ""  # no single container to pull logs from
+    if alert_type == "process_cpu_high":
+        return ""
     return await get_container_logs(target)
 
 
@@ -81,6 +84,7 @@ async def poll_once():
     node_mem = await prom.node_mem_percent()
     node_disk = await prom.node_disk_percent()
     pods = await get_pods(namespace=config.K3S_NAMESPACE)
+    high_cpu_processes = await get_high_cpu_processes(config.PROCESS_CPU_THRESHOLD)
     containers = [
         item for item in await get_container_states()
         if not thresholds.is_ephemeral_container(item["name"])
@@ -91,6 +95,13 @@ async def poll_once():
             name: state for name, state in (await crud.get_container_states(session)).items()
             if not thresholds.is_ephemeral_container(name)
         }
+        process_states = await crud.get_process_states(session)
+        active_process_keys = {f"{p['pid']}:{p['command']}" for p in high_cpu_processes}
+        for key in set(process_states) | active_process_keys:
+            process_states[key] = await crud.touch_process_state(session, key, key in active_process_keys, now)
+        for key, state in process_states.items():
+            if key not in active_process_keys:
+                await crud.reset_alert(session, f"PID {key.split(':', 1)[0]} ({key.split(':', 1)[1][:120]})", "process_cpu_high")
         current_names = {item["name"] for item in containers}
         for item in containers:
             state = await crud.touch_container_state(
@@ -120,6 +131,7 @@ async def poll_once():
         + evaluate_container_states(containers, container_states, now, config.DEPLOY_GRACE_SECONDS)
         + evaluate_node(node_cpu, node_mem, node_disk)
         + evaluate_pod_states(pods, pod_states, now, config.DEPLOY_GRACE_SECONDS)
+        + evaluate_processes(high_cpu_processes, process_states, now, config.PROCESS_CPU_GRACE_SECONDS)
     )
 
     ready = await _ready_breaches(breaches)

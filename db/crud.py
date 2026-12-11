@@ -1,6 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from db.models import Alert, ContainerState, PodState
+from db.models import Alert, ContainerState, PodState, ProcessState
 
 
 async def get_open_alert(session: AsyncSession, target: str, alert_type: str) -> Alert | None:
@@ -45,6 +45,21 @@ async def resolve_alert(session: AsyncSession, target: str, alert_type: str):
 async def get_container_states(session: AsyncSession):
     result = await session.execute(select(ContainerState))
     return {item.name: item for item in result.scalars()}
+
+
+async def get_process_states(session: AsyncSession):
+    result = await session.execute(select(ProcessState))
+    return {item.name: item for item in result.scalars()}
+
+
+async def touch_process_state(session, name, high, now):
+    state = await session.get(ProcessState, name)
+    if state is None:
+        state = ProcessState(name=name)
+        session.add(state)
+    state.high_since = state.high_since if high and state.high_since else (now if high else None)
+    await session.flush()
+    return state
 
 
 async def touch_container_state(session, name, status, exit_code, now):
