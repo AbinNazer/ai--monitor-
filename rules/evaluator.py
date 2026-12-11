@@ -12,16 +12,20 @@ def evaluate_containers(container_stats: list[dict]) -> list[dict]:
 
 
 def evaluate_container_states(containers, persisted, now, grace_seconds):
-    current = {c["name"] for c in containers}
     breaches = []
     for c in containers:
         state = persisted.get(c["name"])
-        if c.get("state") == "exited" and c.get("exit_code", 0) != 0 and state and state.missing_since:
+        # Docker's current state is authoritative.  A cleanly stopped
+        # container is still down and must be reported too; checking only a
+        # non-zero exit code misses `docker stop` and failed healthful deploys.
+        if c.get("state") != "running" and state and state.missing_since:
             if (now - state.missing_since).total_seconds() >= grace_seconds:
                 breaches.append({"target": c["name"], "alert_type": "container_down", "value": c["status"]})
-    for name, state in persisted.items():
-        if name not in current and state.missing_since and (now - state.missing_since).total_seconds() >= grace_seconds:
-            breaches.append({"target": name, "alert_type": "container_down", "value": "missing from Docker"})
+
+    # Do not alert on names that disappeared from Docker.  Container names
+    # are commonly replaced during a build/redeploy, so a historical name is
+    # not enough evidence that the service is down.  A replacement container
+    # is evaluated above from its real current Docker state.
     return breaches
 
 
