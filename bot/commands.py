@@ -14,6 +14,7 @@ from logs_fetch.k3s_logs import get_pod_logs
 from llm.client import ask
 from bot.formatter import info_embed
 from cron.manager import add_job, delete_job, list_jobs, set_enabled
+from rules import thresholds
 
 prom = PrometheusClient()
 
@@ -173,12 +174,55 @@ async def _send_container_result(channel, title: str, output: str, down_only: bo
         await channel.send(embed=info_embed(f"{title}{suffix}", chunk))
 
 
+async def _send_container_usage(channel):
+    stats = await get_container_stats()
+    stats = [item for item in stats if not thresholds.is_ephemeral_container(item["name"])]
+    stats.sort(key=lambda item: item["cpu_percent"], reverse=True)
+    if not stats:
+        await channel.send(embed=info_embed("Docker container usage", "No running containers returned CPU statistics."))
+        return
+    lines = [
+        "**Live usage from `docker stats --no-stream`**",
+        "Sorted by CPU usage. Stopped containers do not have live CPU statistics.\n",
+    ]
+    lines.extend(
+        f"{'🔴' if item['cpu_percent'] >= config.CPU_PERCENT_THRESHOLD else '🟢'} "
+        f"`{item['name']}` — CPU **{item['cpu_percent']:.1f}%** · "
+        f"Memory **{item['mem_percent']:.1f}%** ({item.get('mem_usage') or 'unknown'})"
+        for item in stats
+    )
+    content = "\n".join(lines)
+    if len(content) <= 3800:
+        await channel.send(embed=info_embed("Docker container usage", content))
+    else:
+        chunks, current, size = [], [], 0
+        for line in lines:
+            if current and size + len(line) + 1 > 3500:
+                chunks.append("\n".join(current))
+                current, size = [], 0
+            current.append(line)
+            size += len(line) + 1
+        if current:
+            chunks.append("\n".join(current))
+        for index, chunk in enumerate(chunks, 1):
+            await channel.send(embed=info_embed(f"Docker container usage ({index}/{len(chunks)})", chunk))
+
+
 async def handle_natural_message(message: discord.Message) -> bool:
     """Handle ordinary human-language messages in the configured channel."""
     text = message.content.strip()
     lower = text.lower()
     if not text or lower.startswith(("!", "/")):
         return False
+
+    container_usage_request = (
+        any(word in lower for word in ("container", "containers", "docker"))
+        and any(word in lower for word in ("cpu", "memory", "ram", "usage", "resource", "utilization"))
+        and not any(word in lower for word in ("why", "cause", "explain", "how", "problem", "fix"))
+    )
+    if container_usage_request:
+        await _send_container_usage(message.channel)
+        return True
 
     resource_question = (
         (
@@ -194,7 +238,9 @@ async def handle_natural_message(message: discord.Message) -> bool:
         await _send_resource_result(message.channel, answer)
         return True
 
-    if "top" in lower and any(word in lower for word in ("process", "user", "cpu", "memory", "ram")):
+    if lower.strip() in ("top", "top processes", "live top", "live processes") or (
+        "top" in lower and any(word in lower for word in ("process", "user", "cpu", "memory", "ram"))
+    ):
         output = await get_top_users() if "user" in lower else await get_top_processes()
         await message.channel.send(embed=info_embed("VPS process usage", output))
         return True
