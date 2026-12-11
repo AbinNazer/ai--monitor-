@@ -240,6 +240,9 @@ async def handle_natural_message(message: discord.Message) -> bool:
         words = text.split()
         marker = next((i for i, word in enumerate(words) if word.lower() in ("for", "from", "of", "on", "in")), None)
         name = words[marker + 1] if marker is not None and marker + 1 < len(words) else (words[-1] if len(words) > 1 else "")
+        # Natural-language punctuation should never become part of a Docker
+        # or Kubernetes object name (e.g. "logs for api?").
+        name = name.strip("`.,!?;:()[]{}")
         if name:
             source = "k3s" if any(word in lower for word in ("pod", "kubernetes", "k8s")) else "docker"
             full_requested = any(word in lower for word in ("full", "everything", "all lines", "complete", "expand", "dump"))
@@ -260,7 +263,7 @@ async def handle_natural_message(message: discord.Message) -> bool:
                         namespace = namespace_match.group(1)
                     output = await get_pod_logs(name, namespace=namespace)
                 else:
-                    output = await get_container_logs(name)
+                    output = await get_container_logs(name, tail=None)
                 if full_requested:
                     await _send_log_result(message.channel, f"Logs: {name} (full)", output)
                 else:

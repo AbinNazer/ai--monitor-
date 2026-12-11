@@ -8,9 +8,13 @@ ERROR_PATTERNS = re.compile(
 )
 
 
-async def get_container_logs(name: str, tail: int = 50) -> str:
+async def get_container_logs(name: str, tail: int | None = 50) -> str:
+    args = ["docker", "logs"]
+    if tail is not None:
+        args.extend(["--tail", str(tail)])
+    args.append(name)
     proc = await asyncio.create_subprocess_exec(
-        "docker", "logs", "--tail", str(tail), name,
+        *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
