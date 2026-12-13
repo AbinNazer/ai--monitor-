@@ -43,10 +43,15 @@ async def _ready_breaches(breaches: list[dict]) -> list[dict]:
 
 
 async def _resolve_recovered_containers(containers: list[dict]):
+    recovered = []
     async with SessionLocal() as session:
         for container in containers:
             if container["running"]:
-                await crud.resolve_alert(session, container["name"], "container_down")
+                notified = await crud.resolve_alert(session, container["name"], "container_down")
+                if notified:
+                    recovered.append(container["name"])
+    if recovered:
+        await post_message("✅ **Container recovery**\nRunning again: " + ", ".join(f"`{name}`" for name in recovered))
 
 
 async def _dispatch(ready: list[dict]):
@@ -107,8 +112,6 @@ async def poll_once():
             state = await crud.touch_container_state(
                 session, item["name"], item["state"], item["exit_code"], now
             )
-            if item["running"]:
-                await crud.reset_alert(session, item["name"], "container_down")
         for name in set(container_states) - current_names:
             await crud.mark_container_missing(session, name, now)
 
@@ -125,6 +128,8 @@ async def poll_once():
                 await crud.reset_alert(session, key, "pod_crashloop")
                 await crud.reset_alert(session, key, "pod_restart_high")
         await session.commit()
+
+    await _resolve_recovered_containers(containers)
 
     breaches = (
         evaluate_containers(container_stats)

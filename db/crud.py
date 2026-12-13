@@ -14,6 +14,13 @@ async def get_open_alert(session: AsyncSession, target: str, alert_type: str) ->
     return result.scalar_one_or_none()
 
 
+async def get_active_alerts(session: AsyncSession):
+    result = await session.execute(
+        select(Alert).where(Alert.status == "open").order_by(Alert.first_seen.desc())
+    )
+    return list(result.scalars())
+
+
 async def create_or_bump_alert(session: AsyncSession, target: str, alert_type: str, raw_metrics: dict) -> Alert:
     alert = await get_open_alert(session, target, alert_type)
     if alert:
@@ -36,10 +43,13 @@ async def mark_diagnosed(session: AsyncSession, alert: Alert, diagnosis: str):
 async def resolve_alert(session: AsyncSession, target: str, alert_type: str):
     alert = await get_open_alert(session, target, alert_type)
     if alert:
+        was_notified = alert.notified
         alert.status = "resolved"
         from datetime import datetime, timezone
         alert.resolved_at = datetime.now(timezone.utc)
         await session.commit()
+        return was_notified
+    return False
 
 
 async def get_container_states(session: AsyncSession):

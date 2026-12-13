@@ -15,6 +15,8 @@ from llm.client import ask
 from bot.formatter import info_embed
 from cron.manager import add_job, delete_job, list_jobs, set_enabled
 from rules import thresholds
+from db.session import SessionLocal
+from db import crud
 
 prom = PrometheusClient()
 
@@ -28,7 +30,26 @@ async def _status_embed():
     mem = await prom.node_mem_percent()
     disk = await prom.node_disk_percent()
     fmt = lambda value: f"{value:.1f}%" if value is not None else "unavailable"
-    return info_embed("Host status", f"CPU: {fmt(cpu)}\nMem: {fmt(mem)}\nDisk: {fmt(disk)}")
+    containers = await get_container_states()
+    visible_containers = [c for c in containers if not thresholds.is_ephemeral_container(c["name"])]
+    running = [c for c in visible_containers if c["running"]]
+    down = [c for c in visible_containers if not c["running"]]
+    top_processes = await get_top_processes(limit=5)
+    async with SessionLocal() as session:
+        alerts = await crud.get_active_alerts(session)
+
+    container_lines = [f"🟢 `{c['name']}` — {c['status']}" for c in running[:15]]
+    container_lines += [f"🔴 `{c['name']}` — {c['status']}" for c in down[:15]]
+    alert_lines = [f"🔴 `{a.alert_type}` — `{a.target}`" for a in alerts[:10]]
+    content = (
+        f"**Host**\nCPU: **{fmt(cpu)}** · Memory: **{fmt(mem)}** · Disk: **{fmt(disk)}**\n\n"
+        f"**Containers** ({len(running)} running, {len(down)} down)\n"
+        f"{chr(10).join(container_lines) or 'No containers found.'}\n\n"
+        f"**Top processes**\n{top_processes}\n\n"
+        f"**Active alerts** ({len(alerts)})\n"
+        f"{chr(10).join(alert_lines) or '✅ No active alerts.'}"
+    )
+    return info_embed("📊 VPS monitoring status", content)
 
 
 async def _ask_question(question: str):
