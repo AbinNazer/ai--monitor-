@@ -21,6 +21,13 @@ async def get_active_alerts(session: AsyncSession):
     return list(result.scalars())
 
 
+async def get_alerts_since(session: AsyncSession, since):
+    result = await session.execute(
+        select(Alert).where(Alert.first_seen >= since).order_by(Alert.first_seen.desc())
+    )
+    return list(result.scalars())
+
+
 async def create_or_bump_alert(session: AsyncSession, target: str, alert_type: str, raw_metrics: dict) -> Alert:
     alert = await get_open_alert(session, target, alert_type)
     if alert:

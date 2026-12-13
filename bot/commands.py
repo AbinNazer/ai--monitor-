@@ -2,6 +2,7 @@ import discord
 import io
 import re
 import config
+from datetime import datetime, timezone
 from discord.ext import commands
 
 from collectors.prometheus_client import PrometheusClient
@@ -43,7 +44,7 @@ async def _status_embed():
     alert_lines = [f"🔴 `{a.alert_type}` — `{a.target}`" for a in alerts[:10]]
     content = (
         f"**Host**\nCPU: **{fmt(cpu)}** · Memory: **{fmt(mem)}** · Disk: **{fmt(disk)}**\n\n"
-        f"**Containers** ({len(running)} running, {len(down)} down)\n"
+        f"**Containers** ({len(visible_containers)} total · {len(running)} running · {len(down)} down)\n"
         f"{chr(10).join(container_lines) or 'No containers found.'}\n\n"
         f"**Top processes**\n{top_processes}\n\n"
         f"**Active alerts** ({len(alerts)})\n"
@@ -163,6 +164,29 @@ async def _send_resource_result(channel, content: str):
     await channel.send(embed=info_embed("AI resource diagnosis", preview), file=file)
 
 
+async def _send_alert_history(channel, today_only: bool = False):
+    async with SessionLocal() as session:
+        if today_only:
+            now = datetime.now(timezone.utc)
+            since = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            alerts = await crud.get_alerts_since(session, since)
+        else:
+            alerts = await crud.get_active_alerts(session)
+    if not alerts:
+        title = "Alerts today" if today_only else "Active alerts"
+        await channel.send(embed=info_embed(title, "✅ No alerts found."))
+        return
+    lines = []
+    for alert in alerts[:25]:
+        state = "OPEN" if alert.status == "open" else "RESOLVED"
+        lines.append(
+            f"{'🔴' if alert.status == 'open' else '✅'} **{state}** "
+            f"`{alert.alert_type}` — `{alert.target}` · breaches: `{alert.breach_count}`"
+        )
+    title = "Alerts today" if today_only else "Active alerts"
+    await channel.send(embed=info_embed(f"{title} ({len(alerts)})", "\n".join(lines)))
+
+
 def _format_containers(output: str, down_only: bool = False) -> list[str]:
     rows = []
     for line in output.splitlines():
@@ -235,6 +259,13 @@ async def handle_natural_message(message: discord.Message) -> bool:
     lower = text.lower()
     if not text or lower.startswith(("!", "/")):
         return False
+
+    if "alert" in lower and any(word in lower for word in ("active", "open")):
+        await _send_alert_history(message.channel)
+        return True
+    if "alert" in lower and any(word in lower for word in ("today", "today's", "todays")):
+        await _send_alert_history(message.channel, today_only=True)
+        return True
 
     container_usage_request = (
         any(word in lower for word in ("container", "containers", "docker"))
